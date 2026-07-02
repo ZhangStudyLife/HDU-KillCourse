@@ -198,12 +198,12 @@ func (cfg *Config) PrintConfig() {
 
 	log.Info(log.InfoColor("CasLogin:"))
 	log.Info("  Username: ", cfg.CasLogin.Username)
-	log.Info("  Password: ", cfg.CasLogin.Password)
+	log.Info("  Password: ", "***")
 	log.Info("  DingDingQrLoginEnabled: ", cfg.CasLogin.DingDingQrLoginEnabled)
 	log.Info("  Level: ", cfg.CasLogin.Level)
 	log.Info(log.InfoColor("NewjwLogin:"))
 	log.Info("  Username: ", cfg.NewjwLogin.Username)
-	log.Info("  Password: ", cfg.NewjwLogin.Password)
+	log.Info("  Password: ", "***")
 	log.Info("  Level: ", cfg.NewjwLogin.Level)
 	log.Info(log.InfoColor("XueNian: "), cfg.Time.XueNian)
 	log.Info(log.InfoColor("XueQi: "), cfg.Time.XueQi)
@@ -214,7 +214,7 @@ func (cfg *Config) PrintConfig() {
 	if cfg.SmtpEmail.Enabled == "1" {
 		log.Info("  Host: ", cfg.SmtpEmail.Host)
 		log.Info("  Username: ", cfg.SmtpEmail.Username)
-		log.Info("  Password: ", cfg.SmtpEmail.Password)
+		log.Info("  Password: ", "***")
 		log.Info("  To: ", cfg.SmtpEmail.To)
 	} else {
 		log.Info("  SmtpEmailEnabled: ", cfg.SmtpEmail.Enabled)
