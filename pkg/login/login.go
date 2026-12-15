@@ -28,7 +28,7 @@ func finishCAS(c *client.Client, req *client.CasLoginReq) error {
 	}
 	log.Info("正在进入教务系统")
 	if err := c.CasLoginNewjw(); err != nil {
-		return Message("统一身份认证返回后，跳转教务系统失败")
+		return Message(err.Error())
 	}
 	return verify(c)
 }

@@ -16,11 +16,21 @@ import (
 
 // 所有域名均由本地 TLS 测试服务器处理，不连接学校。
 func TestCASLogin(t *testing.T) {
-	for _, method := range []string{"qr", "password", "unverified"} {
+	for _, method := range []string{"qr", "password", "unverified", "blocked", "unavailable"} {
 		t.Run(method, func(t *testing.T) {
 			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/login":
+					if r.URL.Query().Has("service") {
+						if _, e := r.Cookie("session"); e != nil {
+							t.Error("missing session")
+						}
+						if r.URL.Query().Get("service") != "http://newjw.hdu.edu.cn/sso/driot4login" {
+							t.Error("wrong service")
+						}
+						http.Redirect(w, r, r.URL.Query().Get("service")+"?ticket=mock", 302)
+						return
+					}
 					if r.Method == "POST" {
 						if r.FormValue("execution") != "flow" {
 							t.Error("missing flow")
@@ -42,17 +52,24 @@ func TestCASLogin(t *testing.T) {
 				case "/api/protected/qrlogin/scan/test":
 					io.WriteString(w, `{"code":200,"data":"mock-user"}`)
 				case "/sso/driot4login":
-					if r.URL.Query().Get("ticket") == "" {
-						http.Redirect(w, r, "https://sso.hdu.edu.cn/return?service=http://newjw.hdu.edu.cn/sso/driot4login", 302)
+					if r.URL.Query().Get("ticket") != "mock" || r.TLS == nil {
+						t.Error("invalid callback")
+					}
+					if method == "blocked" {
+						http.Redirect(w, r, "http://invalid.example/?ticket=mock", 302)
+						return
+					}
+					if method == "unavailable" {
+						w.WriteHeader(503)
 						return
 					}
 					http.SetCookie(w, &http.Cookie{Name: "edu", Value: "mock", Path: "/", Secure: true})
-					io.WriteString(w, "<title>本科教学管理服务平台</title>")
-				case "/return":
-					if _, e := r.Cookie("session"); e != nil {
-						t.Error("missing session")
+					http.Redirect(w, r, "http://newjw.hdu.edu.cn/jwglxt/", 302)
+				case "/jwglxt/":
+					if r.TLS == nil || r.Referer() != "" {
+						t.Error("unsafe landing request")
 					}
-					http.Redirect(w, r, r.URL.Query().Get("service")+"?ticket=mock", 302)
+					io.WriteString(w, "<title>本科教学管理服务平台</title>")
 				case "/jwglxt/kbcx/xskbcx_cxXsgrkb.html":
 					if _, e := r.Cookie("edu"); e != nil {
 						t.Error("missing edu session")
@@ -94,7 +111,15 @@ func TestCASLogin(t *testing.T) {
 					t.Error("QR not displayed")
 				}
 			}
-			if method == "unverified" {
+			if method == "blocked" || method == "unavailable" {
+				want := "非学校地址"
+				if method == "unavailable" {
+					want = "503"
+				}
+				if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "mock") {
+					t.Fatalf("expected safe error, got %v", err)
+				}
+			} else if method == "unverified" {
 				if err == nil || !strings.Contains(err.Error(), "未确认") {
 					t.Fatal("invalid session accepted")
 				}

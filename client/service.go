@@ -144,12 +144,6 @@ func (c *Client) CasLoginPost(req *CasLoginReq) (string, error) {
 	return string(result), nil
 }
 
-// 由教务系统发起跳转，使用学校实际注册的 CAS service。
-func (c *Client) CasLoginNewjw() error {
-	_, _, err := c.Get("https://newjw.hdu.edu.cn/sso/driot4login", nil)
-	return err
-}
-
 // GetPublicKey 获取公钥
 func (c *Client) GetPublicKey() (*GetPublicKeyResp, error) {
 	result, _, err := c.Get(fmt.Sprintf("https://newjw.hdu.edu.cn/jwglxt/xtgl/login_getPublicKey.html?time=%d", time.Now().Unix()), nil)

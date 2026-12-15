@@ -54,10 +54,6 @@ func NewClient(cfg *config.Config) *Client {
 			Timeout:   25 * time.Second,
 			Transport: transport(),
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				// CAS 注册的服务标识使用 http，实际携带票据的回调只允许走 HTTPS。
-				if req.Method == "GET" && req.URL.Scheme == "http" && req.URL.Host == "newjw.hdu.edu.cn" && req.URL.Path == "/sso/driot4login" {
-					req.URL.Scheme = "https"
-				}
 				if len(via) >= 10 || req.URL.Scheme != "https" || req.Method != "GET" {
 					return errors.New("拒绝重定向")
 				}
