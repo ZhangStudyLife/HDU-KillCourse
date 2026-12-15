@@ -1,7 +1,6 @@
 package login
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/cr4n5/HDU-KillCourse/client"
@@ -9,6 +8,30 @@ import (
 	"github.com/cr4n5/HDU-KillCourse/log"
 	"github.com/cr4n5/HDU-KillCourse/util"
 )
+
+// 仅允许固定的提示文本进入界面和日志，避免输出带票据的请求地址。
+type Message string
+
+func (m Message) Error() string { return string(m) }
+
+func verify(c *client.Client) error {
+	log.Info("正在验证教务登录状态")
+	if err := c.GetStuInfo(); err != nil {
+		return Message("教务系统未确认登录，请在学校官网检查是否需要额外验证")
+	}
+	return nil
+}
+
+func finishCAS(c *client.Client, req *client.CasLoginReq) error {
+	if _, err := c.CasLoginPost(req); err != nil {
+		return Message("统一身份认证提交失败，请重新登录")
+	}
+	log.Info("正在进入教务系统")
+	if err := c.CasLoginNewjw(); err != nil {
+		return Message("统一身份认证返回后，跳转教务系统失败")
+	}
+	return verify(c)
+}
 
 // NewjwLogin newjw登录
 func NewjwLogin(c *client.Client, cfg *config.Config) error {
@@ -46,10 +69,10 @@ func NewjwLogin(c *client.Client, cfg *config.Config) error {
 
 	// 判断是否登录成功
 	if strings.Contains(result, "用户名或密码不正确，请重新输入") {
-		return errors.New("用户名或密码不正确！")
+		return Message("教务用户名或密码不正确")
 	}
 
-	return nil
+	return verify(c)
 }
 
 // CasPassWordLogin cas使用用户名密码登录
@@ -79,27 +102,7 @@ func CasPassWordLogin(c *client.Client, cfg *config.Config) error {
 		Croypto:     croypto,
 		Password:    encryptedPassword,
 	}
-	result, err := c.CasLoginPost(casLoginReq)
-	if err != nil {
-		return err
-	}
-	// 判断是否登录成功
-	if strings.Contains(result, "统一身份认证") {
-		return errors.New("用户名或密码不正确！")
-	}
-
-	// 通过cas登录newjw
-	log.Info("正在通过cas登录newjw...")
-	result, err = c.CasLoginNewjw()
-	if err != nil {
-		return err
-	}
-	// 判断是否登录成功
-	if !strings.Contains(result, "杭州电子科技大学本科教学管理服务平台") {
-		return errors.New("未知错误, cas登录newjw失败, 请重新尝试登录")
-	}
-
-	return nil
+	return finishCAS(c, casLoginReq)
 }
 
 // CasQrLogin cas使用钉钉扫码登录
@@ -128,10 +131,10 @@ func CasQrLogin(c *client.Client, show func([]byte)) error {
 	qrLoginStatus, err := c.GetQrLoginStatus(qrLoginIdResp.Data)
 	show(nil)
 	if err != nil {
-		return err
+		return Message("等待钉钉确认超时或连接中断，请重新扫码")
 	}
-	if qrLoginStatus.Code != 200 {
-		return errors.New("二维码已过期，请重新扫码")
+	if qrLoginStatus.Code != 200 || qrLoginStatus.Data == "" {
+		return Message("钉钉未返回有效确认，请重新扫码")
 	}
 	log.Info("正在cas登录...")
 	// cas登录
@@ -142,25 +145,5 @@ func CasQrLogin(c *client.Client, show func([]byte)) error {
 		Geolocation: "",
 		Execution:   execution,
 	}
-	result, err := c.CasLoginPost(casLoginReq)
-	if err != nil {
-		return err
-	}
-	// 判断是否登录成功
-	if strings.Contains(result, "用户名密码登录") {
-		return errors.New("cas使用钉钉扫码登录失败！")
-	}
-
-	// 通过cas登录newjw
-	log.Info("正在通过cas登录newjw...")
-	result, err = c.CasLoginNewjw()
-	if err != nil {
-		return err
-	}
-	// 判断是否登录成功
-	if !strings.Contains(result, "杭州电子科技大学本科教学管理服务平台") {
-		return errors.New("未知错误, cas登录newjw失败, 请重新尝试登录")
-	}
-
-	return nil
+	return finishCAS(c, casLoginReq)
 }

@@ -144,16 +144,10 @@ func (c *Client) CasLoginPost(req *CasLoginReq) (string, error) {
 	return string(result), nil
 }
 
-// CasLoginNewjw cas登录newjw
-func (c *Client) CasLoginNewjw() (string, error) {
-	new_jw := "https://sso.hdu.edu.cn/login?service=https://newjw.hdu.edu.cn/sso/driot4login"
-	// 通过cas登录newjw
-	result, _, err := c.Get(new_jw, nil)
-	if err != nil {
-		return "", err
-	}
-
-	return string(result), nil
+// 由教务系统发起跳转，使用学校实际注册的 CAS service。
+func (c *Client) CasLoginNewjw() error {
+	_, _, err := c.Get("https://newjw.hdu.edu.cn/sso/driot4login", nil)
+	return err
 }
 
 // GetPublicKey 获取公钥

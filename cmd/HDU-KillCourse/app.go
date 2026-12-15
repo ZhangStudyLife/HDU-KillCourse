@@ -167,6 +167,10 @@ func (a *app) run(ctx context.Context, action string, in input, cfg config.Confi
 			a.last = "操作未完成，请核对网络、登录状态和教务结果"
 			if action == "login" {
 				a.last = "登录未完成，请检查网络或重新认证"
+				var msg login.Message
+				if errors.As(err, &msg) {
+					a.last = msg.Error()
+				}
 			}
 			if strings.Contains(err.Error(), "可能登录过期") {
 				a.reset()
@@ -200,9 +204,6 @@ func (a *app) run(ctx context.Context, action string, in input, cfg config.Confi
 			cfg.NewjwLogin.Username = in.Username
 			cfg.NewjwLogin.Password = in.Password
 			err = login.NewjwLogin(c, &cfg)
-			if err == nil {
-				err = c.GetStuInfo()
-			}
 		default:
 			err = login.CasQrLogin(c, func(b []byte) { a.Lock(); a.qr = b; a.Unlock() })
 		}

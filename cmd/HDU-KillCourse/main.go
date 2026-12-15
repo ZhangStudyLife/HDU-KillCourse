@@ -148,6 +148,9 @@ func loginQR() error {
 			if state["authenticated"] == true {
 				return nil
 			}
+			if msg, ok := state["last_error"].(string); ok {
+				return errors.New(msg)
+			}
 			return errors.New("登录未完成")
 		}
 		qr, e := rpc("qr", input{})

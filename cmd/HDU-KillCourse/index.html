@@ -12,13 +12,22 @@ nav{margin:20px 0}.scroll{overflow:auto;max-height:340px}table{border-collapse:c
 pre{white-space:pre-wrap;overflow:auto;max-height:160px;color:#50627a;font:14px/1.9 monospace}dialog{width:550px;color:inherit}dialog::backdrop{background:#11244855}
 dialog input,textarea,select{display:block;width:100%;margin:4px 0 12px}textarea{font:14px/1.6 monospace}#notice{color:#164f9f}#qr{display:block;max-width:245px;margin:auto}#qr:not([src]){display:none}#empty{text-align:center;color:#607287;padding:25px} @media(max-width:600px){body{padding:12px}section,article{padding:12px}article{min-width:110px}strong{font-size:18px}}
 </style>
-<header><i>H</i><b>HDU Course</b><small>仅本机访问</small><button class="right" id="account">扫码登录</button><button id="logout">注销</button></header>
+<header><i>H</i><b>HDU Course</b><small>仅本机访问</small><button class="right" id="account">钉钉扫码</button><button id="passwordLogin">账号密码登录</button><button id="logout">注销</button></header>
 <div class="row"><article><small>账号状态</small><strong id="auth">—</strong></article><article><small>请求延迟</small><strong id="latency">未检测</strong></article><article><small>常驻内存</small><strong id="memory">—</strong></article><article><small>当前任务</small><strong id="task">—</strong></article></div>
 <nav><button id="settings">课程配置</button><button id="doctor">网络诊断</button><button class="right primary" id="start">开始任务</button><button class="stop" id="stop">停止</button></nav>
 <div role="status" id="notice"></div><img id="qr" alt="请使用钉钉扫码">
 <section><nav style="margin-top:0"><h2>课程目录</h2><input placeholder="搜索课程或教学班" id="search" aria-label="搜索课程"><button class="right" id="refresh">加载课程</button></nav>
 <div class="scroll"><table><thead><tr><th>课程名称</th><th>教学班</th><th>教师</th><th>学分</th><th>配置</th></tr></thead><tbody id="rows"></tbody></table><div id="empty">登录后加载课程，或直接配置教学班。</div></div></section>
 <section><h2>运行日志</h2><pre id="logs"></pre></section>
+<dialog id="signin"><h2>账号密码登录</h2>
+<form id="credentials" autocomplete="off">
+<label>登录方式<select id="method"><option value="cas">统一身份认证</option><option value="newjw">正方教务系统</option></select></label>
+<label>账号<input id="username" required autocomplete="off" placeholder="请输入学号"></label>
+<label>密码<input id="password" required type="password" autocomplete="off"></label>
+<small>密码仅用于本次登录，不保存到配置或日志。</small>
+<p id="loginError" role="alert"></p>
+<div class="row"><button type="button" id="dismiss">取消</button><button type="submit" class="primary right" id="submitLogin">登录</button></div>
+</form></dialog>
 <dialog id="edit"><h2>课程配置</h2>
 <label>学年起始年份<input type="number" id="year"></label><label>学期<select id="term"><option value="1">第一学期</option><option value="2">第二学期</option></select></label>
 <label>教学班编号和操作，每行一个。1 选课，0 退课<textarea id="list" rows="5" placeholder="(2025-2026-1)-C2092011-01 1"></textarea></label>
@@ -86,6 +95,26 @@ $('start').onclick=async()=>{
 $('cancel').onclick=()=>$('confirm').close()
 $('confirm').onclose=()=>{$('smtp').value=''}
 $('go').onclick=async()=>{const smtp=$('smtp').value;$('confirm').close();await api('start',{smtp});message('任务已启动')}
+$('passwordLogin').onclick=async()=>{
+ if((await api('status')).task==='login')await api('stop')
+ $('loginError').textContent=''
+ $('signin').showModal()
+ $('username').focus()
+}
+$('dismiss').onclick=()=>$('signin').close()
+$('signin').onclose=()=>$('credentials').reset()
+$('credentials').onsubmit=async e=>{
+ e.preventDefault()
+ $('submitLogin').disabled=true
+ try{
+  const request=api('login',{method:$('method').value,username:$('username').value.trim(),password:$('password').value})
+  $('password').value=''
+  await request
+  $('signin').close()
+  last='login';items=[];draw();message('正在登录…')
+ }catch(err){$('loginError').textContent=err.message}
+ finally{$('submitLogin').disabled=false}
+}
 for(const [id,action] of Object.entries({account:'login',logout:'logout',stop:'stop',refresh:'refresh',doctor:'doctor'})){
  $(id).onclick=async()=>{
  const r=await api(action)
@@ -105,7 +134,7 @@ async function poll(){
  if(s.task==='login'){const r=await api('qr');if(r.image)$('qr').src='data:image/png;base64,'+r.image;else $('qr').removeAttribute("src")}
  else $('qr').removeAttribute('src')
  if((last||s.authenticated&&last===null)&&!s.task){
- message(s.last_error||'操作已结束')
+ message(s.last_error||(last==='login'&&s.authenticated?'登录成功':'操作已结束'))
  if(s.authenticated){items=(await api('courses')).courses?.items||[];draw()}
  }
  if(!s.authenticated&&items.length){items=[];draw()}
