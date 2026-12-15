@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptrace"
@@ -93,6 +94,24 @@ func (a *app) call(action string, in input) result {
 		return failure("请先停止当前任务")
 	}
 	switch action {
+	case "schedule":
+		if a.session == nil {
+			return failure("请先登录")
+		}
+		term := a.cfg.Time
+		c := a.session
+		a.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		data, err := c.WithContext(ctx).Schedule(term.XueNian, term.XueQi)
+		a.Lock()
+		if a.session != c {
+			return failure("会话已变更")
+		}
+		if err != nil {
+			return failure(err.Error())
+		}
+		return result{"term": term, "schedule": data}
 	case "save":
 		if in.Config == nil {
 			return failure("请检查学期、教学班编号和选退标记")
@@ -165,6 +184,19 @@ func (a *app) run(ctx context.Context, action string, in input, cfg config.Confi
 			log.Info("任务已停止")
 		} else if err != nil {
 			a.last = "操作未完成，请核对网络、登录状态和教务结果"
+			if action == "refresh" {
+				var field *json.UnmarshalTypeError
+				switch {
+				case strings.Contains(err.Error(), "任务落实查询并未开放"):
+					a.last = "教务未开放任务落实查询或当前账号无权限"
+				case strings.Contains(err.Error(), "课程目录请求失败"):
+					a.last = err.Error()
+				case errors.As(err, &field):
+					a.last = "课程目录数据类型不匹配 " + field.Field
+				default:
+					a.last = "未能读取课程目录，请核对教务开放时间和学期"
+				}
+			}
 			if action == "login" {
 				a.last = "登录未完成，请检查网络或重新认证"
 				var msg login.Message

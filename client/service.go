@@ -178,9 +178,9 @@ func (c *Client) GetCourse(req *GetCourseReq) (*GetCourseResp, *GetCourseToExcel
 	course_url := "https://newjw.hdu.edu.cn/jwglxt/rwlscx/rwlscx_cxRwlsIndex.html?doType=query&gnmkdm=N1548"
 	// 获取课程
 	formData := req.ToFormData()
-	result, _, err := c.Post(course_url, formData.Encode(), nil)
+	result, status, err := c.Post(course_url, formData.Encode(), nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("课程目录请求失败（状态码 %d）", status)
 	}
 	if strings.Contains(string(result), "统一身份认证") {
 		return nil, nil, errors.New("可能登录过期")
@@ -430,9 +430,43 @@ func (c *Client) GetReleases() (*GetReleasesResp, error) {
 	return &releasesResp, nil
 }
 
+type Lesson struct {
+	Name    string `json:"kcmc"`
+	Class   string `json:"jxbmc"`
+	Day     string `json:"xqjmc"`
+	Period  string `json:"jc"`
+	Weeks   string `json:"zcd"`
+	Room    string `json:"cdmc"`
+	Campus  string `json:"xqmc"`
+	Teacher string `json:"xm"`
+}
+type Schedule struct {
+	Lessons []Lesson `json:"kbList"`
+	Other   []Lesson `json:"sjkList"`
+}
+
+const timetableURL = "https://newjw.hdu.edu.cn/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151"
+
+func (c *Client) Schedule(year, term string) (Schedule, error) {
+	var out Schedule
+	code := map[string]string{"1": "3", "2": "12"}[term]
+	if code == "" {
+		return out, errors.New("学期无效")
+	}
+	b, status, err := c.Get(timetableURL+"&xnm="+year+"&xqm="+code, nil)
+	if err != nil {
+		return out, fmt.Errorf("课表请求失败（状态码 %d）", status)
+	}
+	if strings.Contains(string(b), "统一身份认证") {
+		return out, errors.New("可能登录过期")
+	}
+	if err = json.Unmarshal(b, &out); err != nil || out.Lessons == nil && out.Other == nil {
+		return out, errors.New("教务未返回课表数据")
+	}
+	return out, nil
+}
 func (c *Client) GetStuInfo() error {
-	// 课表
-	url := "https://newjw.hdu.edu.cn/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N2151&xnm=2022&xqm=3"
+	url := timetableURL + "&xnm=2022&xqm=3"
 	result, _, err := c.Get(url, nil)
 	if err != nil {
 		return err

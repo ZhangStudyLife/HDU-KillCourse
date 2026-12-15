@@ -14,11 +14,12 @@ dialog input,textarea,select{display:block;width:100%;margin:4px 0 12px}textarea
 </style>
 <header><i>H</i><b>HDU Course</b><small>仅本机访问</small><button class="right" id="account">钉钉扫码</button><button id="passwordLogin">账号密码登录</button><button id="logout">注销</button></header>
 <div class="row"><article><small>账号状态</small><strong id="auth">—</strong></article><article><small>请求延迟</small><strong id="latency">未检测</strong></article><article><small>常驻内存</small><strong id="memory">—</strong></article><article><small>当前任务</small><strong id="task">—</strong></article></div>
-<nav><button id="settings">课程配置</button><button id="doctor">网络诊断</button><button class="right primary" id="start">开始任务</button><button class="stop" id="stop">停止</button></nav>
+<nav><button id="showSchedule">我的课表</button><button id="settings">课程配置</button><button id="doctor">网络诊断</button><button class="right primary" id="start">开始任务</button><button class="stop" id="stop">停止</button></nav>
 <div role="status" id="notice"></div><img id="qr" alt="请使用钉钉扫码">
 <section><nav style="margin-top:0"><h2>课程目录</h2><input placeholder="搜索课程或教学班" id="search" aria-label="搜索课程"><button class="right" id="refresh">加载课程</button></nav>
 <div class="scroll"><table><thead><tr><th>课程名称</th><th>教学班</th><th>教师</th><th>学分</th><th>配置</th></tr></thead><tbody id="rows"></tbody></table><div id="empty">登录后加载课程，或直接配置教学班。</div></div></section>
 <section><h2>运行日志</h2><pre id="logs"></pre></section>
+<dialog id="schedule"><h2 id="termTitle">我的课表</h2><div id="lessons" class="scroll"></div><button id="closeSchedule">关闭</button></dialog>
 <dialog id="signin"><h2>账号密码登录</h2>
 <form id="credentials" autocomplete="off">
 <label>登录方式<select id="method"><option value="cas">统一身份认证</option><option value="newjw">正方教务系统</option></select></label>
@@ -68,6 +69,20 @@ async function edit(name){
  $('list').value=Object.entries(courses).map(x=>x.join(' ')).join('\n')
  $('mode').value=cfg.wait_course.enabled;$('interval').value=cfg.wait_course.interval||60;$('when').value=cfg.start_time;$('warn').textContent=''
  $('edit').showModal()
+}
+$('closeSchedule').onclick=()=>$('schedule').close()
+$('schedule').onclose=()=>$('lessons').replaceChildren()
+$('showSchedule').onclick=async()=>{
+ const {term,schedule}=await api('schedule')
+ $('termTitle').textContent=term.XueNian+' 学年 · 第 '+term.XueQi+' 学期'
+ const lessons=[...(schedule.kbList||[]),...(schedule.sjkList||[])]
+ $('lessons').textContent=lessons.length?'':'本学期没有返回课程'
+ for(const x of lessons){
+ const row=document.createElement('p')
+ row.textContent=[x.kcmc,x.xqjmc,x.jc,x.zcd,x.cdmc,x.xm].filter(Boolean).join(' · ')
+ $('lessons').append(row)
+ }
+ $('schedule').showModal()
 }
 $('settings').onclick=()=>edit()
 $('back').onclick=()=>$('edit').close()

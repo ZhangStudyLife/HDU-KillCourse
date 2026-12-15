@@ -45,6 +45,7 @@ systemctl --user enable --now hdu.service
 | hdu status --json | 查看 authenticated、task、last_error、memory_mb 和最近日志 |
 | hdu config --json | 读取 config 对象，课程顺序与保存顺序一致 |
 | hdu save --json | 标准输入传入完整配置对象本身，不带外层 config 键。参考 config.example.json |
+| hdu schedule --json | 按已配置学年学期读取个人课表，对应页面「我的课表」，不依赖全校课程目录 |
 | hdu refresh --json | 登录后请求更新课程目录 |
 | hdu courses --json | 读取已加载的 courses.items，未加载时 courses 为 null |
 | hdu doctor --json | 对教务首页发一次 HEAD 请求，显示连接耗时（含域名解析）、响应耗时和 HTTP 状态码 |

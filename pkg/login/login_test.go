@@ -74,6 +74,13 @@ func TestCASLogin(t *testing.T) {
 					if _, e := r.Cookie("edu"); e != nil {
 						t.Error("missing edu session")
 					}
+					if r.URL.Query().Get("xnm") == "2026" {
+						if r.URL.Query().Get("xqm") != "12" {
+							t.Error("wrong term")
+						}
+						io.WriteString(w, `{"kbList":[{"kcmc":"数学","xqjmc":"星期一","jc":"1-2节","zcd":"1-16周","cdmc":"教学楼","xm":"老师"}],"sjkList":[]}`)
+						return
+					}
 					if method == "unverified" {
 						io.WriteString(w, "统一身份认证")
 						return
@@ -125,6 +132,11 @@ func TestCASLogin(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatal(err)
+			} else {
+				schedule, err := c.Schedule("2026", "2")
+				if err != nil || len(schedule.Lessons) != 1 || schedule.Lessons[0].Name != "数学" {
+					t.Fatalf("schedule: %v %v", schedule, err)
+				}
 			}
 		})
 	}

@@ -223,12 +223,12 @@ func command(args []string) (result, error) {
 		if e != nil || len(data) > 1<<20 || json.Unmarshal(data, &in.Config) != nil {
 			return nil, errors.New("请从标准输入提供配置 JSON")
 		}
-	case "status", "doctor", "config", "courses", "logout", "stop", "refresh":
+	case "schedule", "status", "doctor", "config", "courses", "logout", "stop", "refresh":
 		if len(args) != 1 {
 			return nil, errors.New("参数错误")
 		}
 	default:
-		return nil, errors.New("hdu serve --headless | login | status | config | save | courses | refresh | start | stop | doctor | logout [--json]")
+		return nil, errors.New("hdu serve --headless | login | status | config | save | schedule | courses | refresh | start | stop | doctor | logout [--json]")
 	}
 	return rpc(action, in)
 }
