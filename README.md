@@ -58,6 +58,7 @@ go build
         "password": "xxxxxxxx",
         "level:" : "1" //优先级
     }, // 0<1 所以优先使用cas登录 所以0比1大 数学天才
+    "user_agent": "", //请求头中的浏览器标识，为空即随机生成
     "cookies": { //若 JSESSIONID为空 或 route为空 或 enabled为0，则将不会使用cookies登录
         "JSESSIONID": "",// 每次登录cookie参数都会自动更新
         "route": "",
