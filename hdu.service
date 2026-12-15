@@ -1,0 +1,13 @@
+[Unit]
+Description=HDU Course local service
+
+[Service]
+ExecStart=%h/.local/bin/hdu serve --headless
+WorkingDirectory=%h/.local/share/hdu
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

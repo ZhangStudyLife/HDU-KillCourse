@@ -73,6 +73,9 @@ func SelectCourse(c *client.Client, JxbIds string, KchId string, Kklxdm string, 
 	// 若为主修课程
 	if Kklxdm == "01" {
 		if cfg.CrossGradeEnabled == "1" {
+			if len(Jxbzc) < 2 {
+				return errors.New("班级信息不完整")
+			}
 			req.NjdmID = "20" + Jxbzc[0:2]
 			bh := strings.Split(Jxbzc, ";")[0]
 			ZyhID, err := c.GetZyhIdByBh(bh)
@@ -98,9 +101,9 @@ func SelectCourse(c *client.Client, JxbIds string, KchId string, Kklxdm string, 
 	if result.Flag == "1" {
 		log.Info("选课成功")
 	} else if result.Flag == "0" {
-		log.Error("选课失败: ", result.Msg)
+		return errors.New("选课失败")
 	} else {
-		log.Error("选课失败: 人数可能已满", result)
+		return errors.New("选课未确认")
 	}
 
 	return nil
@@ -125,7 +128,7 @@ func CancelCourse(c *client.Client, JxbIds string, KchId string, XueNian string,
 	if result == "\"1\"" {
 		log.Info("退课成功(可能？)")
 	} else {
-		log.Error("退课失败：", result)
+		return errors.New("退课未确认")
 	}
 
 	return nil
@@ -153,10 +156,13 @@ func HandleCourse(c *client.Client, cfg *config.Config, course *client.GetCourse
 			}
 
 			// 打印课程信息
-			log.Info("课程名称: ", v.Kcmc)
-			log.Info("上课时间: ", v.Sksj)
+			log.Info("课程名称: " + v.Kcmc)
+			log.Info("上课时间: " + v.Sksj)
 
 			// 设置NjdmId
+			if len(c.ClientBodyConfig.BhId) < 2 {
+				return errors.New("班级信息不完整")
+			}
 			NjdmId := "20" + c.ClientBodyConfig.BhId[0:2]
 
 			// 设置Xqm
@@ -193,83 +199,63 @@ func HandleCourse(c *client.Client, cfg *config.Config, course *client.GetCourse
 		}
 	}
 
-	log.Error("教学班名称: ", CourseName, " 于本地课程列表不存在  将在线获取课程信息...")
+	log.Info("在线查询教学班 " + CourseName)
 	// 在线获取课程
 	onlineCourse, _, err := GetCourseOnline(c, cfg, CourseName)
 	if err != nil {
 		return err
 	}
 
-	return HandleCourse(c, cfg, onlineCourse, CourseName, SelectFlag)
-}
-
-// KillCourse 选退课
-func KillCourse(ctx context.Context, channel chan string, c *client.Client, cfg *config.Config, course *client.GetCourseResp) {
-	// 计算需要等待的时间
-	// 时区
-	// loc, err := time.LoadLocation("Asia/Shanghai")
-	// if err != nil {
-	// 	log.Error("初始化时间地区失败，正在使用手动定义的时区信息 :", err)
-	// 	loc = time.FixedZone("CST", 8*3600)
-	// }
-	loc := time.FixedZone("CST", 8*3600)
-	t, err := time.ParseInLocation("2006-01-02 15:04:05", cfg.StartTime, loc)
-	if err != nil {
-		log.Error("时间格式错误: ", err)
-		return
-	}
-	log.Info("选课开始时间: ", t)
-	waitTime := t.Unix() - time.Now().Unix()
-
-	select {
-	case <-ctx.Done():
-		return
-	case <-time.After(time.Duration(waitTime) * time.Second):
-		log.Info("时间已到，开始处理课程...")
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-				// 获取选课配置
-				err = ReadClientBodyConfig(c)
-				if err != nil {
-					// 检查cookies可能已经获取过配置
-					if c.ClientBodyConfig == nil {
-						err = c.GetClientBodyConfig()
-						if err != nil {
-							log.Error("获取选课配置失败: ", err)
-							continue
-						}
-					}
-				}
-				// 保存选课配置
-				if cfg.ClientBodyConfigEnabled == "1" {
-					err = SaveClientBodyConfig(c)
-					if err != nil {
-						log.Error("保存选课配置失败: ", err)
-						return
-					}
-				}
-				log.Info("选课配置获取成功")
-				// 选退课
-				for _, k := range cfg.Course.Keys() {
-					v, _ := cfg.Course.Get(k)
-					// 处理课程
-					log.Info("----------------------------------------")
-					log.Info("正在处理课程: ", k)
-					err = HandleCourse(c, cfg, course, k, v)
-					if err != nil {
-						log.Error("处理课程失败: ", err)
-						continue
-					}
-				}
-				// 完成
-				channel <- "完成"
-				return
-			}
+	for _, item := range onlineCourse.Items {
+		if item.Jxbmc == CourseName {
+			return HandleCourse(c, cfg, onlineCourse, CourseName, SelectFlag)
 		}
 	}
+	return errors.New("未找到课程")
+}
+
+func Prepare(c *client.Client, cfg *config.Config) error {
+	if cfg.ClientBodyConfigEnabled == "1" && ReadClientBodyConfig(c) == nil {
+		return nil
+	}
+	if err := c.GetClientBodyConfig(); err != nil {
+		return err
+	}
+	if cfg.ClientBodyConfigEnabled == "1" {
+		return SaveClientBodyConfig(c)
+	}
+	return nil
+}
+func KillCourse(ctx context.Context, c *client.Client, cfg *config.Config, courses *client.GetCourseResp) error {
+	if cfg.StartTime != "" {
+		t, err := time.ParseInLocation("2006-01-02 15:04:05", cfg.StartTime, time.FixedZone("CST", 8*3600))
+		if err != nil {
+			return errors.New("时间格式错误")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Until(t)):
+		}
+	}
+	if err := Prepare(c, cfg); err != nil {
+		return err
+	}
+	var result error
+	for _, k := range cfg.Course.Keys() {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		v, _ := cfg.Course.Get(k)
+		if err := HandleCourse(c, cfg, courses, k, v); err != nil {
+			if strings.Contains(err.Error(), "可能登录过期") {
+				return err
+			}
+			result = err
+			log.Error("课程处理失败 " + k)
+		}
+	}
+	return result
 }
 
 // SaveClientBodyConfig 保存选课配置
@@ -281,7 +267,10 @@ func SaveClientBodyConfig(c *client.Client) error {
 		return err
 	}
 
-	err = os.WriteFile("ClientBodyConfig.json", bytes, 0666)
+	if len(bytes) > 65536 {
+		return nil
+	}
+	err = os.WriteFile("ClientBodyConfig.json", bytes, 0600)
 	if err != nil {
 		return err
 	}
@@ -292,6 +281,10 @@ func SaveClientBodyConfig(c *client.Client) error {
 // ReadClientBodyConfig 读取选课配置
 func ReadClientBodyConfig(c *client.Client) error {
 	// 读取文件CLientBodyConfig.json到c.ClientBodyConfig
+	info, err := os.Stat("ClientBodyConfig.json")
+	if err != nil || info.Size() > 65536 {
+		return errors.New("无可用缓存")
+	}
 	bytes, err := os.ReadFile("ClientBodyConfig.json")
 	if err != nil {
 		return err

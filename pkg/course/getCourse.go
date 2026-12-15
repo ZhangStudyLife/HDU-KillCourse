@@ -14,7 +14,7 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-func GetCourse(c *client.Client, cfg *config.Config) (*client.GetCourseResp, error) {
+func GetCourse(c *client.Client, cfg *config.Config, refresh bool) (*client.GetCourseResp, error) {
 	// 获取info
 	err := c.GetStuInfo()
 	if err != nil {
@@ -22,13 +22,15 @@ func GetCourse(c *client.Client, cfg *config.Config) (*client.GetCourseResp, err
 	}
 
 	// 先从本地course.json读取课程信息
-	courses, err := ReadCourse(cfg)
-	if err == nil {
-		return courses, nil
+	if !refresh {
+		courses, err := ReadCourse(cfg)
+		if err == nil {
+			return courses, nil
+		}
 	}
 
 	// 本地课程信息读取失败，从服务器获取课程信息
-	log.Error("本地课程信息读取失败，正在从服务器获取课程信息...")
+	log.Info("正在加载课程目录")
 	log.Info("Notice！: 等待时间可能较长，请耐心等待...")
 	// 在线获取课程信息
 	XueNian := cfg.Time.XueNian
@@ -46,7 +48,7 @@ func GetCourse(c *client.Client, cfg *config.Config) (*client.GetCourseResp, err
 	// 将课程信息保存为 Excel
 	err = CourseRenameToExcel(courseToExcelResp, xnmc, xqmc)
 	if err != nil {
-		log.Error("保存课程信息到Excel失败: ", err)
+		log.Error("保存课程信息到Excel失败")
 	} else {
 		log.Info("任务落实情况课程已导出到Excel文件中...")
 	}
@@ -110,6 +112,7 @@ func GetCourseOnline(c *client.Client, cfg *config.Config, CourseName string) (*
 func CourseRenameToExcel(course *client.GetCourseToExcelResp, xnmc string, xqmc string) error {
 	// 创建 Excel 文件
 	f := excelize.NewFile()
+	defer f.Close()
 
 	// 创建工作表
 	sheetName := "课程信息"
@@ -185,6 +188,10 @@ func VarifyCourse(course *client.GetCourseResp, cfg *config.Config) error {
 // ReadCourse 读取课程信息
 func ReadCourse(cfg *config.Config) (*client.GetCourseResp, error) {
 	// 读取课程信息
+	info, err := os.Stat("course.json")
+	if err != nil || info.Size() > 8<<20 {
+		return nil, errors.New("无可用缓存")
+	}
 	bytes, err := os.ReadFile("course.json")
 	if err != nil {
 		return nil, err
@@ -198,7 +205,7 @@ func ReadCourse(cfg *config.Config) (*client.GetCourseResp, error) {
 
 	// 验证课程信息
 	if err := VarifyCourse(&course, cfg); err != nil {
-		log.Error("课程信息验证失败: ", err)
+		log.Error("课程信息验证失败")
 		return nil, err
 	}
 
@@ -214,7 +221,10 @@ func SaveCourse(course *client.GetCourseResp) error {
 	}
 
 	// 保存课程信息
-	if err := os.WriteFile("course.json", bytes, 0666); err != nil {
+	if len(bytes) > 8<<20 {
+		return nil
+	}
+	if err := os.WriteFile("course.json", bytes, 0600); err != nil {
 		return err
 	}
 

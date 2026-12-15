@@ -7,13 +7,15 @@ type GetPublicKeyResp struct {
 
 type GetCourseResp struct {
 	Items []struct {
-		Jxbmc  string `json:"jxbmc"`
-		KchID  string `json:"kch_id"`
-		JxbID  string `json:"jxb_id"`
-		Jxbzc  string `json:"jxbzc"`
-		Kklxmc string `json:"kklxmc"`
-		Kcmc   string `json:"kcmc"` // 课程名称
-		Sksj   string `json:"sksj"` // 上课时间
+		Teacher string `json:"jzgxx"`
+		Credit  string `json:"xf"`
+		Jxbmc   string `json:"jxbmc"`
+		KchID   string `json:"kch_id"`
+		JxbID   string `json:"jxb_id"`
+		Jxbzc   string `json:"jxbzc"`
+		Kklxmc  string `json:"kklxmc"`
+		Kcmc    string `json:"kcmc"` // 课程名称
+		Sksj    string `json:"sksj"` // 上课时间
 	} `json:"items"`
 }
 

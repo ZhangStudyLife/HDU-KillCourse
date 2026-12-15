@@ -13,7 +13,7 @@ func VersionUpdate() {
 	// 获取最新版本信息
 	releaseResp, err := c.GetReleases()
 	if err != nil {
-		log.Error("获取最新版本信息失败: ", err)
+		log.Error("获取最新版本信息失败")
 		return
 	}
 
@@ -22,6 +22,5 @@ func VersionUpdate() {
 		return
 	}
 
-	log.Info(log.ErrorColor(fmt.Sprintf("Notice！: 有新版本 %s 可用，当前版本 %s", releaseResp.TagName, vars.Version)))
-	log.Info(log.ErrorColor("\nNotice！: 更新内容: " + releaseResp.Body))
+	log.Info(fmt.Sprintf("Notice！: 有新版本 %s 可用，当前版本 %s", releaseResp.TagName, vars.Version))
 }

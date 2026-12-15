@@ -1,16 +1,19 @@
 package client
 
 import (
-	"fmt"
+	"context"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
-	"net/url"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/cr4n5/HDU-KillCourse/config"
-	"github.com/cr4n5/HDU-KillCourse/log"
 	"github.com/cr4n5/HDU-KillCourse/vars"
+	"golang.org/x/net/publicsuffix"
 )
 
 type ClientBodyConfig struct {
@@ -30,6 +33,7 @@ type ClientBodyConfig struct {
 // Client 客户端结构体
 type Client struct {
 	client           *http.Client
+	ctx              context.Context
 	ClientBodyConfig *ClientBodyConfig
 	UserAgent        string
 	NjdmIDXs         string
@@ -39,134 +43,93 @@ type Client struct {
 // NewClient 创建一个新的客户端
 func NewClient(cfg *config.Config) *Client {
 	// 创建一个cookie jar
-	jar, _ := cookiejar.New(nil)
+	jar, _ := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
 	userAgent := vars.DefaultUserAgent()
 	if cfg != nil && cfg.UserAgent != "" {
 		userAgent = cfg.UserAgent
 	}
 	return &Client{
+		ctx: context.Background(),
 		client: &http.Client{
+			Timeout:   25 * time.Second,
+			Transport: transport(),
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 10 || req.URL.Scheme != "https" || req.Method != "GET" {
+					return errors.New("拒绝重定向")
+				}
+				return nil
+			},
 			Jar: jar,
 		},
 		UserAgent: userAgent,
 	}
 }
 
+func transport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	t.MaxIdleConns = 8
+	t.MaxIdleConnsPerHost = 4
+	t.MaxConnsPerHost = 6
+	t.TLSHandshakeTimeout = 6 * time.Second
+	return t
+}
+func (c *Client) WithContext(ctx context.Context) *Client {
+	copy := *c
+	copy.ctx = ctx
+	return &copy
+}
+func (c *Client) Close() { c.client.CloseIdleConnections() }
 func (c *Client) Get(url string, headers map[string]string) ([]byte, int, error) {
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	// 添加请求头
-	req.Header.Set("User-Agent", c.UserAgent)
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-
-	result, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	if !vars.NoDebugUrl[url] {
-		// 保存请求响应日志
-		log.Debug(fmt.Sprintf("Request URL: %s [GET]\nRequest Headers: %v\nResponseCode: %d\nResponse: %s",
-			req.URL.String(),
-			req.Header,
-			resp.StatusCode,
-			string(result)))
-	}
-
-	return result, resp.StatusCode, nil
+	return c.request("GET", url, "", headers)
 }
-
-func (c *Client) Post(url string, formData string, headers map[string]string) ([]byte, int, error) {
-	req, err := http.NewRequest("POST", url, strings.NewReader(formData))
-	if err != nil {
-		return nil, 0, err
-	}
-
-	// 添加请求头
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("User-Agent", c.UserAgent)
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-
-	result, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	if !vars.NoDebugUrl[url] {
-		// 保存请求响应日志
-		log.Debug(fmt.Sprintf("Request URL: %s [POST]\nRequest Headers: %v\nRequest Body: %s\nResponseCode: %d\nResponse: %s",
-			req.URL.String(),
-			req.Header,
-			formData,
-			resp.StatusCode,
-			string(result)))
-	}
-
-	return result, resp.StatusCode, nil
+func (c *Client) Post(url, form string, headers map[string]string) ([]byte, int, error) {
+	return c.request("POST", url, form, headers)
 }
-
-// SaveCookies 保存cookies
-func (c *Client) SaveCookies(cfg *config.Config) error {
-	urlStr := "https://newjw.hdu.edu.cn/jwglxt"
-	parsedURL, err := url.Parse(urlStr)
-	if err != nil {
-		return err
+func (c *Client) request(method, url, form string, headers map[string]string) ([]byte, int, error) {
+	ctx := c.ctx
+	safeRead := method == "GET" && !strings.Contains(url, "service=") && !strings.Contains(url, "qrlogin")
+	if strings.Contains(url, "/qrlogin/scan/") {
+		copy := *c.client
+		copy.Timeout = 2 * time.Minute
+		local := *c
+		local.client = &copy
+		c = &local
 	}
-	cookies := c.client.Jar.Cookies(parsedURL)
-	for _, cookie := range cookies {
-		if cookie.Name == "JSESSIONID" {
-			cfg.Cookies.JSESSIONID = cookie.Value
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(form))
+		if err != nil {
+			return nil, 0, err
 		}
-		if cookie.Name == "route" {
-			cfg.Cookies.Route = cookie.Value
+		if method == "POST" {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		req.Header.Set("User-Agent", c.UserAgent)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := c.client.Do(req)
+		if err == nil {
+			const limit = 32 << 20
+			b, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+			resp.Body.Close()
+			if len(b) > limit {
+				return nil, resp.StatusCode, errors.New("响应过大")
+			}
+			if resp.StatusCode >= 400 {
+				return nil, resp.StatusCode, errors.New(resp.Status)
+			}
+			return b, resp.StatusCode, e
+		}
+		var ne net.Error
+		retryable := errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || (errors.As(err, &ne) && ne.Timeout())
+		if !safeRead || attempt > 0 || !retryable {
+			return nil, 0, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		case <-time.After(600 * time.Millisecond):
 		}
 	}
-	// 保存配置文件
-	err = config.SaveConfig(cfg)
-	if err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// LoadCookies 加载cookies
-func (c *Client) LoadCookies(cfg *config.Config) error {
-	urlStr := "https://newjw.hdu.edu.cn/jwglxt"
-	parsedURL, err := url.Parse(urlStr)
-	if err != nil {
-		return err
-	}
-	cookies := []*http.Cookie{
-		{
-			Name:  "JSESSIONID",
-			Value: cfg.Cookies.JSESSIONID,
-		},
-		{
-			Name:  "route",
-			Value: cfg.Cookies.Route,
-		},
-	}
-	c.client.Jar.SetCookies(parsedURL, cookies)
-
-	return nil
 }

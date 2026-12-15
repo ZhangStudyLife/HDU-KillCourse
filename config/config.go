@@ -1,20 +1,22 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
+	"time"
 
-	"github.com/cr4n5/HDU-KillCourse/log"
 	"github.com/iancoleman/orderedmap"
 )
 
 // Config 配置文件结构体
 type Config struct {
-	CasLogin                `json:"cas_login"`
-	NewjwLogin              `json:"newjw_login"`
-	UserAgent               string `json:"user_agent"`
-	Cookies                 `json:"cookies"`
+	CasLogin                CasLogin   `json:"-"`
+	NewjwLogin              NewjwLogin `json:"-"`
+	UserAgent               string     `json:"user_agent"`
 	Time                    `json:"time"`
 	Course                  *orderedmap.OrderedMap `json:"course"`
 	WaitCourse              `json:"wait_course"`
@@ -26,24 +28,14 @@ type Config struct {
 
 // CasLogin CAS 登录配置
 type CasLogin struct {
-	Username               string `json:"username"`
-	Password               string `json:"password"`
-	DingDingQrLoginEnabled string `json:"dingDingQrLoginEnabled"`
-	Level                  string `json:"level"`
+	Username string `json:"username"`
+	Password string `json:"-"`
 }
 
 // NewjwLogin 新教务登录配置
 type NewjwLogin struct {
 	Username string `json:"username"`
-	Password string `json:"password"`
-	Level    string `json:"level"`
-}
-
-// Cookies Cookie 配置
-type Cookies struct {
-	JSESSIONID string `json:"JSESSIONID"`
-	Route      string `json:"route"`
-	Enabled    string `json:"enabled"`
+	Password string `json:"-"`
 }
 
 // Time 学年学期配置
@@ -62,100 +54,14 @@ type WaitCourse struct {
 type SmtpEmail struct {
 	Host     string `json:"host"`
 	Username string `json:"username"`
-	Password string `json:"password"`
+	Password string `json:"-"`
 	To       string `json:"to"`
 	Enabled  string `json:"enabled"`
 }
 
-func InitCfg() (*Config, error) {
-	// 读取配置文件
-	bytes, err := os.ReadFile("config.json")
-	if err != nil {
-		return nil, err
-	}
-
-	// 解析配置文件
-	var cfg Config
-	if err := json.Unmarshal(bytes, &cfg); err != nil {
-		return nil, err
-	}
-
-	// 验证配置文件
-	if err := cfg.Validate(); err != nil {
-		return nil, err
-	}
-
-	// 打印配置文件
-	cfg.PrintConfig()
-
-	return &cfg, nil
-}
-
-// 默认配置文件
-var DefaultConfig = `{
-    "cas_login": {
-        "username": "2201xxxx",
-        "password": "xxxxxxxx",
-        "dingDingQrLoginEnabled": "0",
-        "level": "0"
-    },
-    "newjw_login": {
-        "username": "2201xxxx",
-        "password": "xxxxxxxx",
-        "level": "1"
-    },
-	"user_agent": "",
-    "cookies": {
-        "JSESSIONID": "",
-        "route": "",
-        "enabled": "1"
-    },
-    "time": {
-        "XueNian": "2024",
-        "XueQi": "1"
-    },
-    "course": {
-        "(2024-2025-1)-C2092011-01" : "1"
-    },
-    "wait_course": {
-        "interval": 60,
-        "enabled": "0"
-    },
-    "smtp_email": {
-        "host": "smtp.qq.com",
-        "username": "...@qq.com",
-        "password": "xxxxxxxx",
-        "to": "...@qq.com",
-        "enabled": "0"
-    },
-    "start_time": "2024-07-25 12:00:00"
-}`
-
-// LoadConfig 加载配置文件  用于在线编辑配置
-func LoadConfig() (*Config, error) {
-	// 读取配置文件
-	bytes, err := os.ReadFile("config.json")
-	if err != nil {
-		log.Error("读取配置文件失败: ", err)
-		log.Info("使用默认配置文件")
-		// 如果读取失败，则使用默认配置文件
-		bytes = []byte(DefaultConfig)
-	}
-	// 解析配置文件
-	var cfg Config
-	if err := json.Unmarshal(bytes, &cfg); err != nil {
-		log.Error("解析配置文件失败: ", err)
-		return nil, err
-	}
-	return &cfg, nil
-}
-
-// Validate 验证配置文件
 func (cfg *Config) Validate() error {
-	if (cfg.CasLogin.Username == "" || cfg.CasLogin.Password == "") && (cfg.NewjwLogin.Username == "" || cfg.NewjwLogin.Password == "") {
-		return errors.New("用户名或密码为空")
-	}
-	if cfg.Time.XueNian == "" || cfg.Time.XueQi == "" {
+	year, err := strconv.Atoi(cfg.Time.XueNian)
+	if err != nil || year < 1000 || year > 9999 || (cfg.Time.XueQi != "1" && cfg.Time.XueQi != "2") {
 		return errors.New("学年或学期为空")
 	}
 	if cfg.Course == nil {
@@ -171,79 +77,77 @@ func (cfg *Config) Validate() error {
 			// k[1:5] 是学年，k[11:12] 是学期
 			return errors.New("课程信息学年学期与配置不匹配: " + k)
 		}
-		if v == "" {
+		if v != "0" && v != "1" {
 			return errors.New("课程信息值为空: " + k)
 		}
 	}
-	if cfg.WaitCourse.Interval == 0 && cfg.WaitCourse.Enabled == "1" {
+	if (cfg.WaitCourse.Interval <= 0 || cfg.WaitCourse.Interval > int((1<<63-1)/time.Second)) && cfg.WaitCourse.Enabled == "1" {
 		return errors.New("WaitCourse为空")
 	}
 	if cfg.SmtpEmail.Enabled == "1" {
-		if cfg.SmtpEmail.Host == "" || cfg.SmtpEmail.Username == "" || cfg.SmtpEmail.Password == "" || cfg.SmtpEmail.To == "" {
+		if cfg.SmtpEmail.Host == "" || cfg.SmtpEmail.Username == "" || cfg.SmtpEmail.To == "" {
 			return errors.New("SmtpEmail为空")
 		}
 	}
-	if cfg.WaitCourse.Enabled == "1" {
-		if cfg.StartTime == "" {
-			return errors.New("StartTime为空")
+	if cfg.StartTime != "" && cfg.WaitCourse.Enabled == "0" {
+		if _, err := time.Parse("2006-01-02 15:04:05", cfg.StartTime); err != nil {
+			return errors.New("开始时间格式错误")
 		}
 	}
-
+	if cfg.WaitCourse.Enabled != "0" && cfg.WaitCourse.Enabled != "1" {
+		return errors.New("请选择运行模式")
+	}
 	return nil
 }
 
-// PrintConfig 打印配置文件
-func (cfg *Config) PrintConfig() {
-	// 打印配置文件
-	// 空行
-	log.Info("")
-
-	log.Info(log.InfoColor("CasLogin:"))
-	log.Info("  Username: ", cfg.CasLogin.Username)
-	log.Info("  Password: ", "***")
-	log.Info("  DingDingQrLoginEnabled: ", cfg.CasLogin.DingDingQrLoginEnabled)
-	log.Info("  Level: ", cfg.CasLogin.Level)
-	log.Info(log.InfoColor("NewjwLogin:"))
-	log.Info("  Username: ", cfg.NewjwLogin.Username)
-	log.Info("  Password: ", "***")
-	log.Info("  Level: ", cfg.NewjwLogin.Level)
-	log.Info(log.InfoColor("XueNian: "), cfg.Time.XueNian)
-	log.Info(log.InfoColor("XueQi: "), cfg.Time.XueQi)
-	log.Info(log.InfoColor("WaitCourse:"))
-	log.Info("  Interval: ", cfg.WaitCourse.Interval)
-	log.Info("  Enabled: ", cfg.WaitCourse.Enabled)
-	log.Info(log.InfoColor("SmtpEmail:"))
-	if cfg.SmtpEmail.Enabled == "1" {
-		log.Info("  Host: ", cfg.SmtpEmail.Host)
-		log.Info("  Username: ", cfg.SmtpEmail.Username)
-		log.Info("  Password: ", "***")
-		log.Info("  To: ", cfg.SmtpEmail.To)
-	} else {
-		log.Info("  SmtpEmailEnabled: ", cfg.SmtpEmail.Enabled)
+func Load() (*Config, error) {
+	data, err := os.ReadFile("config.json")
+	if os.IsNotExist(err) {
+		now := time.Now()
+		year, term := now.Year(), "1"
+		if now.Month() < 9 {
+			year--
+			if now.Month() >= 2 {
+				term = "2"
+			}
+		}
+		return &Config{Time: Time{fmt.Sprint(year), term}, Course: orderedmap.New(), WaitCourse: WaitCourse{60, "0"}, SmtpEmail: SmtpEmail{Enabled: "0"}}, nil
 	}
-	log.Info(log.InfoColor("StartTime: "), cfg.StartTime)
-	log.Info(log.InfoColor("Course:"))
-	for _, k := range cfg.Course.Keys() {
-		v, _ := cfg.Course.Get(k)
-		log.Info(k, ": ", v)
+	if err != nil {
+		return nil, err
 	}
-
-	// 空行
-	log.Info("")
+	var cfg Config
+	if err = json.Unmarshal(data, &cfg); err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	json.Unmarshal(data, &fields)
+	if fields["cookies"] != nil || fields["cas_login"] != nil || fields["newjw_login"] != nil || bytes.Contains(data, []byte(`"password"`)) {
+		if err = Save(&cfg); err != nil {
+			return nil, err
+		}
+		fmt.Fprintln(os.Stderr, "已迁移旧配置。请检查旧日志并更换曾保存过的凭证。")
+	}
+	return &cfg, nil
 }
 
-// SaveConfig 保存配置文件
-func SaveConfig(cfg *Config) error {
-	// 转换为json
-	bytes, err := json.MarshalIndent(cfg, "", "    ")
+func Save(cfg *Config) error {
+	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-
-	// 保存配置文件
-	if err := os.WriteFile("config.json", bytes, 0666); err != nil {
+	f, err := os.CreateTemp(".", ".hdu-*")
+	if err != nil {
 		return err
 	}
-
-	return nil
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), "config.json")
 }

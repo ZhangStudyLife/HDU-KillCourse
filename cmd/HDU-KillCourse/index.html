@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HDU Course · 本机控制台</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#f4f6fa;color:#192843;font:15px/1.6 system-ui,"Microsoft Yahei",sans-serif;max-width:1050px;padding:22px}
+header,.row,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{margin:12px 0 28px}b{font-size:22px;letter-spacing:-.6px}small,label{color:#53647b}header i{background:#275be7;border-radius:12px;color:white;padding:5px 12px;font:bold 24px/1.4 system-ui}
+.right{margin-left:auto}section,article,dialog{background:white;border:1px solid #e0e6f0;border-radius:16px;padding:20px;box-shadow:0 4px 12px #21354d04}section{margin-top:18px}
+article{flex:1;min-width:145px}strong{display:block;font-size:24px}h2{font-size:17px;margin:0}
+button,input,textarea,select{border:1px solid #d7dfea;border-radius:9px;background:white;font:inherit;padding:7px 12px;color:inherit;max-width:100%}
+button{cursor:pointer;font-weight:550}button:hover{border-color:#335fe5;color:#234dbf}.primary,.primary:hover{background:#275be7;color:white}.stop{color:#b33342}button:focus-visible{outline:3px solid #7fa6ff}
+nav{margin:20px 0}.scroll{overflow:auto;max-height:340px}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left}td,th{padding:11px;border-bottom:1px solid #edf0f5}th{font-size:13px;color:#677690;background:#f7f9fc;position:sticky;top:0}
+pre{white-space:pre-wrap;overflow:auto;max-height:160px;color:#50627a;font:14px/1.9 monospace}dialog{width:550px;color:inherit}dialog::backdrop{background:#11244855}
+dialog input,textarea,select{display:block;width:100%;margin:4px 0 12px}textarea{font:14px/1.6 monospace}#notice{color:#164f9f}#qr{display:block;max-width:245px;margin:auto}#qr:not([src]){display:none}#empty{text-align:center;color:#607287;padding:25px} @media(max-width:600px){body{padding:12px}section,article{padding:12px}article{min-width:110px}strong{font-size:18px}}
+</style>
+<header><i>H</i><b>HDU Course</b><small>仅本机访问</small><button class="right" id="account">扫码登录</button><button id="logout">注销</button></header>
+<div class="row"><article><small>账号状态</small><strong id="auth">—</strong></article><article><small>请求延迟</small><strong id="latency">未检测</strong></article><article><small>常驻内存</small><strong id="memory">—</strong></article><article><small>当前任务</small><strong id="task">—</strong></article></div>
+<nav><button id="settings">课程配置</button><button id="doctor">网络诊断</button><button class="right primary" id="start">开始任务</button><button class="stop" id="stop">停止</button></nav>
+<div role="status" id="notice"></div><img id="qr" alt="请使用钉钉扫码">
+<section><nav style="margin-top:0"><h2>课程目录</h2><input placeholder="搜索课程或教学班" id="search" aria-label="搜索课程"><button class="right" id="refresh">加载课程</button></nav>
+<div class="scroll"><table><thead><tr><th>课程名称</th><th>教学班</th><th>教师</th><th>学分</th><th>配置</th></tr></thead><tbody id="rows"></tbody></table><div id="empty">登录后加载课程，或直接配置教学班。</div></div></section>
+<section><h2>运行日志</h2><pre id="logs"></pre></section>
+<dialog id="edit"><h2>课程配置</h2>
+<label>学年起始年份<input type="number" id="year"></label><label>学期<select id="term"><option value="1">第一学期</option><option value="2">第二学期</option></select></label>
+<label>教学班编号和操作，每行一个。1 选课，0 退课<textarea id="list" rows="5" placeholder="(2025-2026-1)-C2092011-01 1"></textarea></label>
+<label>模式<select id="mode"><option value="0">选课 / 退课</option><option value="1">蹲课（仅处理标记 1）</option></select></label>
+<label>蹲课间隔（秒）<input type="number" min="1" id="interval"></label>
+<label>选退课时间（北京时间，留空立即执行）<input id="when" placeholder="YYYY-MM-DD HH:MM:SS"></label>
+<p id="warn"></p><div class="row"><button id="back">取消</button><button class="primary right" id="save">保存配置</button></div></dialog>
+<dialog id="confirm"><h2>确认执行</h2><pre id="summary"></pre><label id="mail">邮件授权码<input id="smtp" type="password" autocomplete="off"></label><div class="row"><button id="cancel">取消</button><button class="primary right" id="go">确认开始</button></div></dialog>
+<script>
+const $=id=>document.getElementById(id),key=location.hash.slice(1)
+history.replaceState(null,'','/')
+let cfg,items=[],last=null
+async function api(action,data={}){
+ const r=await fetch('/'+action,{method:'POST',headers:{Authorization:'Bearer '+key},body:JSON.stringify(data)})
+ if(!r.ok)throw Error('请重新打开程序显示的本机链接')
+ const res=await r.json()
+ if(res.error)throw Error(res.error)
+ return res
+}
+function message(e){$('notice').textContent=e.message||e}
+window.onunhandledrejection=e=>message(e.reason)
+function draw(){
+ $('rows').replaceChildren()
+ const found=items.filter(x=>(x.jxbmc+x.kcmc).includes($('search').value))
+ $('empty').hidden=!!found.length
+ for(const x of found.slice(0,150)){
+  const tr=$('rows').insertRow()
+  for(const v of [x.kcmc,x.jxbmc,x.jzgxx,x.xf])tr.insertCell().textContent=v||'—'
+  const btn=document.createElement('button')
+  btn.textContent='加入配置';btn.onclick=()=>edit(x.jxbmc);tr.insertCell().append(btn)
+ }
+ if(found.length>150)message('显示前 150 门，请搜索缩小范围')
+}
+async function edit(name){
+ cfg=(await api('config')).config
+ $('year').value=cfg.time.XueNian;$('term').value=cfg.time.XueQi
+ const courses={...cfg.course};if(name)courses[name]='1'
+ $('list').value=Object.entries(courses).map(x=>x.join(' ')).join('\n')
+ $('mode').value=cfg.wait_course.enabled;$('interval').value=cfg.wait_course.interval||60;$('when').value=cfg.start_time;$('warn').textContent=''
+ $('edit').showModal()
+}
+$('settings').onclick=()=>edit()
+$('back').onclick=()=>$('edit').close()
+$('save').onclick=async()=>{
+ try{
+ const course=Object.create(null)
+ for(const line of $('list').value.split('\n')){
+ if(!line.trim())continue
+ const m=line.trim().match(/^(.+)\s+([01])$/)
+ if(!m)throw Error('每行末尾请填空格和 1 或 0')
+ course[m[1]]=m[2]
+ }
+ await api('save',{config:{...cfg,course,time:{XueNian:$('year').value,XueQi:$('term').value},wait_course:{enabled:$('mode').value,interval:Number($('interval').value)},start_time:$('when').value.trim()}})
+ $('edit').close();message('配置已保存')
+ }catch(e){$('warn').textContent=e.message}
+}
+$('search').oninput=draw
+$('start').onclick=async()=>{
+ cfg=(await api('config')).config
+ const wait=cfg.wait_course.enabled==='1'
+ $('summary').textContent=(wait?'蹲课':cfg.start_time||'立即执行')+'\n'+Object.entries(cfg.course||{}).filter(([,v])=>!wait||v==='1').map(([k,v])=>(v==='1'?'选课  ':'退课  ')+k).join('\n')
+ $('mail').hidden=!wait||cfg.smtp_email.enabled!=='1'
+ $('confirm').showModal()
+}
+$('cancel').onclick=()=>$('confirm').close()
+$('confirm').onclose=()=>{$('smtp').value=''}
+$('go').onclick=async()=>{const smtp=$('smtp').value;$('confirm').close();await api('start',{smtp});message('任务已启动')}
+for(const [id,action] of Object.entries({account:'login',logout:'logout',stop:'stop',refresh:'refresh',doctor:'doctor'})){
+ $(id).onclick=async()=>{
+ const r=await api(action)
+ if(action==='logout'||action==='login'){items=[];draw()}
+ if(action==='refresh'||action==='login')last=action
+ message(action==='doctor'?'连接 '+r.connect_ms+' ms · 请求 '+r.latency_ms+' ms · HTTP '+r.http_status:action==='login'?'请使用钉钉扫码':'操作已受理')
+ }
+}
+async function poll(){
+ try{
+ const s=await api('status')
+ $('auth').textContent=s.authenticated?'已登录':'未登录'
+ $('latency').textContent=s.latency_ms==null?'未检测':s.latency_ms+' ms'
+ $('memory').textContent=s.memory_mb.toFixed(1)+' MB'
+ $('task').textContent=({login:'等待认证',refresh:'加载课程',start:'运行中'})[s.task]||'空闲'
+ $('logs').textContent=s.logs.reverse().join('\n')
+ if(s.task==='login'){const r=await api('qr');if(r.image)$('qr').src='data:image/png;base64,'+r.image;else $('qr').removeAttribute("src")}
+ else $('qr').removeAttribute('src')
+ if((last||s.authenticated&&last===null)&&!s.task){
+ message(s.last_error||'操作已结束')
+ if(s.authenticated){items=(await api('courses')).courses?.items||[];draw()}
+ }
+ if(!s.authenticated&&items.length){items=[];draw()}
+ last=s.task
+ setTimeout(poll,s.task?1000:4000)
+ }catch(e){message(e)}
+}
+poll()
+</script></html>

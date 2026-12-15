@@ -3,21 +3,17 @@ package course
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/cr4n5/HDU-KillCourse/client"
 	"github.com/cr4n5/HDU-KillCourse/config"
 	"github.com/cr4n5/HDU-KillCourse/log"
-	"github.com/cr4n5/HDU-KillCourse/pkg/login"
 	"github.com/cr4n5/HDU-KillCourse/util"
 )
 
 // StartWaitCourse 开始蹲课
-func StartWaitCourse(ctx context.Context, c *client.Client, cfg *config.Config, courses *client.GetCourseResp, CourseName string, waitCourseChannel chan string) {
-	defer func() {
-		waitCourseChannel <- "完成"
-	}()
-
+func StartWaitCourse(ctx context.Context, c *client.Client, cfg *config.Config, courses *client.GetCourseResp, CourseName string) error {
 	firstRun := true
 
 	for {
@@ -26,7 +22,7 @@ func StartWaitCourse(ctx context.Context, c *client.Client, cfg *config.Config, 
 		} else {
 			select {
 			case <-ctx.Done():
-				return
+				return ctx.Err()
 			case <-time.After(time.Duration(cfg.WaitCourse.Interval) * time.Second):
 			}
 		}
@@ -34,12 +30,14 @@ func StartWaitCourse(ctx context.Context, c *client.Client, cfg *config.Config, 
 		// 检验是否有余量
 		isOk, err := GetIsCourseOk(c, cfg, courses, CourseName)
 		if err != nil {
-			log.Error(CourseName+"查询失败: ", err)
-			if err.Error() == "可能登录过期" {
-				waitCourseChannel <- "登录过期"
-				return
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
-			SendEmail(cfg, "查询失败", CourseName+"查询失败,将会继续蹲课: "+err.Error())
+			log.Error(CourseName + "查询失败")
+			if err.Error() == "可能登录过期" {
+				return err
+			}
+			SendEmail(cfg, "查询失败", CourseName+"查询失败,将会继续蹲课: ")
 			continue
 		}
 
@@ -47,23 +45,15 @@ func StartWaitCourse(ctx context.Context, c *client.Client, cfg *config.Config, 
 			// 选课
 			err := HandleCourse(c, cfg, courses, CourseName, "1")
 			if err != nil {
-				log.Error(CourseName+"选课失败: ", err)
-				if err.Error() == "可能登录过期" {
-					waitCourseChannel <- "登录过期"
-					return
+				if ctx.Err() != nil {
+					return ctx.Err()
 				}
-				SendEmail(cfg, "蹲选课失败", CourseName+"选课失败,将会继续蹲课: "+err.Error())
-				continue
+				SendEmail(cfg, "提交未确认", CourseName+" 请人工核对")
+				return err
 			}
-
-			log.Info(CourseName + "蹲选课成功")
-			// 发送邮件
-			SendEmail(cfg, "蹲选课成功", CourseName+"选课成功？(,请自行查看确认")
-
-			// 将此CourseName设置为0
-			cfg.Course.Set(CourseName, "0")
-
-			return
+			log.Info("选课成功 " + CourseName)
+			SendEmail(cfg, "选课成功", CourseName)
+			return nil
 		}
 	}
 }
@@ -73,7 +63,7 @@ func SendEmail(cfg *config.Config, subject string, body string) {
 	if cfg.SmtpEmail.Enabled == "1" {
 		err := util.SendEmail(cfg.SmtpEmail.Host, cfg.SmtpEmail.Username, cfg.SmtpEmail.Password, cfg.SmtpEmail.To, subject, body)
 		if err != nil {
-			log.Error("发送邮件失败: ", err)
+			log.Error("发送邮件失败")
 		}
 	}
 }
@@ -139,74 +129,36 @@ func GetIsCourseOk(c *client.Client, cfg *config.Config, course *client.GetCours
 	return false, errors.New(CourseName + "课程不存在")
 }
 
-// WaitCourse 蹲课
-func WaitCourse(ctx context.Context, channel chan string, c *client.Client, cfg *config.Config, course *client.GetCourseResp) {
-	defer func() {
-		channel <- "完成"
-	}()
-
-	log.Info("开始蹲课...")
-
-	// 关闭Cookies
-	cfg.Cookies.Enabled = "0"
-
-	// 获取选课配置
-	err := ReadClientBodyConfig(c)
-	if err != nil {
-		err = c.GetClientBodyConfig()
-		if err != nil {
-			log.Error("获取选课配置失败: ", err)
-			return
-		}
+func WaitCourse(ctx context.Context, c *client.Client, cfg *config.Config, courses *client.GetCourseResp) error {
+	if err := Prepare(c, cfg); err != nil {
+		return err
 	}
-	log.Info("选课配置获取成功")
-
-	for {
-		waitCourseChannel := make(chan string)
-		numWaitCourse := 0
-		waitCourseCtx, cancel := context.WithCancel(ctx)
-
-		// 蹲课
-		for _, k := range cfg.Course.Keys() {
-			v, _ := cfg.Course.Get(k)
-			// 开始蹲课
-			if v == "1" {
-				numWaitCourse++
-				go StartWaitCourse(waitCourseCtx, c, cfg, course, k, waitCourseChannel)
-			}
+	ctx, cancel := context.WithCancel(ctx)
+	c = c.WithContext(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	results := make(chan error, len(cfg.Course.Keys()))
+	for _, name := range cfg.Course.Keys() {
+		if flag, _ := cfg.Course.Get(name); flag != "1" {
+			continue
 		}
-
-		// 等待蹲课结束
-	outerLoop:
-		for {
-			select {
-			case <-ctx.Done():
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := StartWaitCourse(ctx, c, cfg, courses, name)
+			if err != nil && err.Error() == "可能登录过期" {
 				cancel()
-				return
-			case message := <-waitCourseChannel:
-				if message == "登录过期" {
-					log.Error("登录过期")
-					cancel()
-					SendEmail(cfg, "登录过期", "登录过期,自动重新登录")
-					close(waitCourseChannel)
-
-					log.Info("重新登录...")
-					// 重新登录
-					c, err = login.Login(cfg)
-					if err != nil {
-						log.Error("登录失败...")
-						SendEmail(cfg, "登录失败", "登录失败,程序停止,请检查")
-						return
-					}
-					break outerLoop
-				}
-
-				numWaitCourse--
-				if numWaitCourse == 0 {
-					cancel()
-					return
-				}
 			}
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+	var result error
+	for err := range results {
+		if err != nil && (result == nil || err.Error() == "可能登录过期") {
+			result = err
 		}
 	}
+	return result
 }
