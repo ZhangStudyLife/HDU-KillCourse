@@ -40,10 +40,18 @@ dialog input,textarea,select{display:block;width:100%;margin:4px 0 12px}textarea
 <script>
 const $=id=>document.getElementById(id),key=location.hash.slice(1)
 history.replaceState(null,'','/')
-let cfg,items=[],last=null
+let cfg,items=[],last=null,offline=false
 async function api(action,data={}){
- const r=await fetch('/'+action,{method:'POST',headers:{Authorization:'Bearer '+key},body:JSON.stringify(data)})
- if(!r.ok)throw Error('请重新打开程序显示的本机链接')
+ if(!key)throw Error('缺少本次访问凭证，请从当前运行窗口重新打开完整链接（含 # 后的部分）。')
+ let r
+ try{
+  r=await fetch('/'+action,{method:'POST',headers:{Authorization:'Bearer '+key},body:JSON.stringify(data)})
+ }catch{
+  const detail=action==='start'?'提交结果未知，请核对教务结果，不要重复提交。':''
+  throw new Error(detail+'无法连接本机服务 '+location.host+'。请保持程序运行，并打开最新窗口中的链接。')
+ }
+ if(r.status===403)throw Error('访问凭证已失效，请从当前程序窗口重新打开完整链接。')
+ if(!r.ok)throw Error('本机服务返回 HTTP '+r.status)
  const res=await r.json()
  if(res.error)throw Error(res.error)
  return res
@@ -141,6 +149,7 @@ for(const [id,action] of Object.entries({account:'login',logout:'logout',stop:'s
 async function poll(){
  try{
  const s=await api('status')
+ if(offline){offline=false;message(s.last_error||'本机连接已恢复')}
  $('auth').textContent=s.authenticated?'已登录':'未登录'
  $('latency').textContent=s.latency_ms==null?'未检测':s.latency_ms+' ms'
  $('memory').textContent=s.memory_mb.toFixed(1)+' MB'
@@ -155,7 +164,13 @@ async function poll(){
  if(!s.authenticated&&items.length){items=[];draw()}
  last=s.task
  setTimeout(poll,s.task?1000:4000)
- }catch(e){message(e)}
+ }catch(e){
+  offline=true
+  $('auth').textContent='连接中断'
+  $('qr').removeAttribute('src')
+  message(e)
+  if(key && e.message.includes('无法连接本机服务'))setTimeout(poll,5000)
+ }
 }
 poll()
 </script></html>
